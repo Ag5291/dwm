@@ -139,7 +139,7 @@ battery_widget() {
 		(( capacity < 25 )) && color=$red_cinnabar
 		[[ $status == "Charging" ]] && color=$gold_liujin
 
-		printf '^c%s^^r0,7,2,4^^r2,4,24,10^^c%s^^r4,6,%d,6^^f31^^c%s^^b%s^ BAT %02d%% ^d^' "$fg_mist" "$color" "$fill" "$fg_mist" "$bg_panel" "$capacity"
+		printf '^c%s^^r0,9,2,4^^r2,6,24,10^^c%s^^r4,8,%d,6^^f31^^c%s^^b%s^ BAT %02d%% ^d^' "$fg_mist" "$color" "$fill" "$fg_mist" "$bg_panel" "$capacity"
 		return
 	done
 
@@ -156,7 +156,7 @@ while true; do
 	status+=$(block "$fg_silk" "$red_cinnabar" "ZHU")
 	status+=$(block "$fg_mist" "$bg_panel" "$(cpu_text)")
 	status+=$(sep "$green_bamboo")
-	status+=$(block "$fg_silk" "$green_bamboo" "$(mem_text)")
+	status+=$(block "$bg_ink" "$green_bamboo" "$(mem_text)")
 	status+=$(block "$fg_mist" "$bg_panel" "$(temp_text)")
 	status+=$(sep "$blue_dai")
 	status+=$(block "$fg_silk" "$blue_dai" "$(net_text)")
