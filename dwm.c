@@ -1585,31 +1585,42 @@ runautostart(void)
 		/* this is almost impossible */
 		return;
 
-	/* if $XDG_DATA_HOME is set and not empty, use $XDG_DATA_HOME/dwm,
-	 * otherwise use ~/.local/share/dwm as autostart script directory
-	 */
-	xdgdatahome = getenv("XDG_DATA_HOME");
-	if (xdgdatahome != NULL && *xdgdatahome != '\0') {
-		/* space for path segments, separators and nul */
-		pathpfx = ecalloc(1, strlen(xdgdatahome) + strlen(dwmdir) + 2);
-
-		if (sprintf(pathpfx, "%s/%s", xdgdatahome, dwmdir) <= 0) {
-			free(pathpfx);
+	if (autostartdir && *autostartdir) {
+		pathpfx = strdup(autostartdir);
+		if (pathpfx == NULL)
 			return;
-		}
 	} else {
-		/* space for path segments, separators and nul */
-		pathpfx = ecalloc(1, strlen(home) + strlen(localshare)
-		                     + strlen(dwmdir) + 3);
+		/* if $XDG_DATA_HOME is set and not empty, use $XDG_DATA_HOME/dwm,
+		 * otherwise use ~/.local/share/dwm as autostart script directory
+		 */
+		xdgdatahome = getenv("XDG_DATA_HOME");
+		if (xdgdatahome != NULL && *xdgdatahome != '\0') {
+			/* space for path segments, separators and nul */
+			pathpfx = ecalloc(1, strlen(xdgdatahome) + strlen(dwmdir) + 2);
 
-		if (sprintf(pathpfx, "%s/%s/%s", home, localshare, dwmdir) < 0) {
-			free(pathpfx);
-			return;
+			if (sprintf(pathpfx, "%s/%s", xdgdatahome, dwmdir) <= 0) {
+				free(pathpfx);
+				return;
+			}
+		} else {
+			/* space for path segments, separators and nul */
+			pathpfx = ecalloc(1, strlen(home) + strlen(localshare)
+			                     + strlen(dwmdir) + 3);
+
+			if (sprintf(pathpfx, "%s/%s/%s", home, localshare, dwmdir) < 0) {
+				free(pathpfx);
+				return;
+			}
 		}
 	}
 
 	/* check if the autostart script directory exists */
 	if (! (stat(pathpfx, &sb) == 0 && S_ISDIR(sb.st_mode))) {
+		if (autostartdir && *autostartdir) {
+			free(pathpfx);
+			return;
+		}
+
 		/* the XDG conformant path does not exist or is no directory
 		 * so we try ~/.dwm instead
 		 */
