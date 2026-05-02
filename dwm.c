@@ -135,7 +135,6 @@ struct Monitor {
 	int nmaster;
 	int num;
 	int by;               /* bar geometry */
-	int ty;               /* tab bar geometry */
 	int mx, my, mw, mh;   /* screen size */
 	int wx, wy, ww, wh;   /* window area  */
 	int gappih;           /* horizontal gap between windows */
@@ -148,13 +147,11 @@ struct Monitor {
 	int showbar;
 	int showtab;
 	int topbar;
-	int toptab;
 	Client *clients;
 	Client *sel;
 	Client *stack;
 	Monitor *next;
 	Window barwin;
-	Window tabwin;
 	int ntabs;
 	int tab_widths[MAXTABS];
 	const Layout *lt[2];
@@ -199,10 +196,11 @@ static void detachstack(Client *c);
 static Monitor *dirtomon(int dir);
 static void drawbar(Monitor *m);
 static void drawbars(void);
-static void drawtab(Monitor *m);
-static void drawtabs(void);
 static int drawstatusbar(Monitor *m, int bh, int stw, char* text);
+static int drawtabs(Monitor *m, int x, int w);
 static int status2dtextwidth(char *text);
+static int tabshown(Monitor *m);
+static void calctabs(Monitor *m, int w);
 static void enternotify(XEvent *e);
 static void expose(XEvent *e);
 static void focus(Client *c);
@@ -297,7 +295,6 @@ static char stext[1024];
 static int screen;
 static int sw, sh;           /* X display screen geometry width, height */
 static int bh;               /* bar height */
-static int th;               /* tab height */
 static int lrpad;            /* sum of left and right padding for text */
 static int vp;               /* vertical padding for bar */
 static int sp;               /* side padding for bar */
@@ -461,8 +458,6 @@ void
 arrangemon(Monitor *m)
 {
 	updatebarpos(m);
-	if (m->tabwin)
-		XMoveResizeWindow(dpy, m->tabwin, m->wx + sp, m->ty, m->ww - 2 * sp, th);
 	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, sizeof m->ltsymbol);
 	if (m->lt[m->sellt]->arrange)
 		m->lt[m->sellt]->arrange(m);
@@ -485,7 +480,7 @@ attachstack(Client *c)
 void
 buttonpress(XEvent *e)
 {
-	unsigned int i, x, click, occ = 0;
+	unsigned int i, x, click, occ = 0, stw = 0, tw = 0;
 	Arg arg = {0};
 	Client *c;
 	Monitor *m;
@@ -500,6 +495,9 @@ buttonpress(XEvent *e)
 	}
 	if (ev->window == selmon->barwin) {
 		i = x = 0;
+		if (showsystray && selmon == systraytomon(selmon) && !systrayonleft)
+			stw = getsystraywidth();
+		tw = status2dtextwidth(stext);
 		for (c = selmon->clients; c; c = c->next)
 			occ |= c->tags;
 		do {
@@ -513,23 +511,24 @@ buttonpress(XEvent *e)
 			arg.ui = 1 << i;
 		} else if (ev->x < x + TEXTW(selmon->ltsymbol))
 			click = ClkLtSymbol;
-		else if (ev->x > selmon->ww - status2dtextwidth(stext) - getsystraywidth())
-			click = ClkStatusText;
-		else
-			click = ClkWinTitle;
-	} else if (ev->window == selmon->tabwin) {
-		for (i = 0, x = 0, c = selmon->clients; c; c = c->next) {
-			if (!ISVISIBLE(c))
-				continue;
-			x += selmon->tab_widths[i];
-			if (ev->x < x)
-				break;
-			if (++i >= selmon->ntabs)
-				break;
-		}
-		if (c) {
-			click = ClkTabBar;
-			arg.ui = i;
+		else {
+			x += TEXTW(selmon->ltsymbol);
+			calctabs(selmon, selmon->ww - tw - stw - x - 2 * sp);
+			for (i = 0, c = selmon->clients; c && i < selmon->ntabs; c = c->next) {
+				if (!ISVISIBLE(c))
+					continue;
+				x += selmon->tab_widths[i];
+				if (ev->x < x)
+					break;
+				i++;
+			}
+			if (c && i < selmon->ntabs) {
+				click = ClkTabBar;
+				arg.ui = i;
+			} else if (ev->x > selmon->ww - tw - stw - 2 * sp)
+				click = ClkStatusText;
+			else
+				click = ClkWinTitle;
 		}
 	} else if ((c = wintoclient(ev->window))) {
 		focus(c);
@@ -542,7 +541,7 @@ buttonpress(XEvent *e)
 		&& CLEANMASK(buttons[i].mask) == CLEANMASK(ev->state))
 			buttons[i].func(((click == ClkTagBar || click == ClkTabBar) && buttons[i].arg.i == 0)
 				? &arg : &buttons[i].arg);
-}
+	}
 
 void
 checkotherwm(void)
@@ -604,8 +603,6 @@ cleanupmon(Monitor *mon)
 	}
 	XUnmapWindow(dpy, mon->barwin);
 	XDestroyWindow(dpy, mon->barwin);
-	XUnmapWindow(dpy, mon->tabwin);
-	XDestroyWindow(dpy, mon->tabwin);
 	free(mon);
 }
 
@@ -788,7 +785,6 @@ createmon(void)
 	m->showbar = showbar;
 	m->showtab = showtab;
 	m->topbar = topbar;
-	m->toptab = toptab;
 	m->gappih = gappih;
 	m->gappiv = gappiv;
 	m->gappoh = gappoh;
@@ -984,8 +980,6 @@ void
 drawbar(Monitor *m)
 {
 	int x, w, tw = 0, stw = 0;
-	int boxs = drw->fonts->h / 9;
-	int boxw = drw->fonts->h / 6 + 2;
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
 
@@ -1021,15 +1015,10 @@ drawbar(Monitor *m)
 	x = drw_text(drw, x, 0, w, bh, lrpad / 2, m->ltsymbol, 0);
 
 	if ((w = m->ww - tw - stw - x - 2 * sp) > bh) {
-		if (m->sel) {
-			drw_setscheme(drw, scheme[m == selmon ? SchemeSel : SchemeNorm]);
-			drw_text(drw, x, 0, w - 2 * sp, bh, lrpad / 2, m->sel->name, 0);
-			if (m->sel->isfloating)
-				drw_rect(drw, x + boxs, boxs, boxw, boxw, m->sel->isfixed, 0);
-		} else {
-			drw_setscheme(drw, scheme[SchemeNorm]);
-			drw_rect(drw, x, 0, w - 2 * sp, bh, 1, 1);
-		}
+		x += drawtabs(m, x, w);
+		drw_setscheme(drw, scheme[SchemeNorm]);
+		if ((w = m->ww - tw - stw - x - 2 * sp) > 0)
+			drw_rect(drw, x, 0, w, bh, 1, 1);
 	}
 	drw_map(drw, m->barwin, 0, 0, m->ww - stw, bh);
 }
@@ -1043,103 +1032,74 @@ drawbars(void)
 		drawbar(m);
 }
 
-static int
-cmpint(const void *a, const void *b)
-{
-	return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b);
-}
-
 void
-drawtab(Monitor *m)
+calctabs(Monitor *m, int w)
 {
 	Client *c;
-	int i, itag = -1, maxsize, tot_width, view_info_w, w, x;
-	int sorted_label_widths[MAXTABS];
-	char view_info[32];
+	int i, maxw, total = 0;
 
-	if (!m->tabwin)
+	m->ntabs = 0;
+	if (!tabshown(m) || w <= 0)
 		return;
 
-	for (i = 0; i < LENGTH(tags); i++) {
-		if (!((m->tagset[m->seltags] >> i) & 1))
-			continue;
-		if (itag >= 0) {
-			itag = -1;
-			break;
-		}
-		itag = i;
-	}
-
-	if (itag >= 0 && itag < LENGTH(tags))
-		snprintf(view_info, sizeof view_info, "[%s]", tags[itag]);
-	else
-		snprintf(view_info, sizeof view_info, "[...]");
-
-	view_info_w = TEXTW(view_info);
-	tot_width = view_info_w;
-	m->ntabs = 0;
-	for (c = m->clients; c; c = c->next) {
+	for (c = m->clients; c && m->ntabs < MAXTABS; c = c->next) {
 		if (!ISVISIBLE(c))
 			continue;
-		if (m->ntabs >= MAXTABS)
-			break;
-		m->tab_widths[m->ntabs] = TEXTW(c->name);
-		tot_width += m->tab_widths[m->ntabs];
+		m->tab_widths[m->ntabs] = MIN(tabmaxw, MAX(tabminw, TEXTW(c->name)));
+		total += m->tab_widths[m->ntabs];
 		m->ntabs++;
 	}
-
-	drw_setscheme(drw, scheme[SchemeNorm]);
-	drw_rect(drw, 0, 0, m->ww - 2 * sp, th, 1, 1);
-
-	if (m->ty < 0 || m->ntabs == 0) {
-		drw_map(drw, m->tabwin, 0, 0, m->ww - 2 * sp, th);
+	if (!m->ntabs || total <= w)
 		return;
-	}
 
-	if (tot_width > m->ww - 2 * sp) {
-		memcpy(sorted_label_widths, m->tab_widths, sizeof(int) * m->ntabs);
-		qsort(sorted_label_widths, m->ntabs, sizeof(int), cmpint);
-		tot_width = view_info_w;
-		for (i = 0; i < m->ntabs; i++) {
-			if (tot_width + (m->ntabs - i) * sorted_label_widths[i] > m->ww - 2 * sp)
-				break;
-			tot_width += sorted_label_widths[i];
-		}
-		maxsize = i < m->ntabs ? (m->ww - 2 * sp - tot_width) / (m->ntabs - i) : m->ww - 2 * sp;
-	} else {
-		maxsize = m->ww - 2 * sp;
+	maxw = w / m->ntabs;
+	total = 0;
+	for (i = 0; i < m->ntabs; i++) {
+		m->tab_widths[i] = MIN(m->tab_widths[i], maxw);
+		total += m->tab_widths[i];
 	}
+	for (i = 0; total < w && i < m->ntabs; i++) {
+		if (m->tab_widths[i] >= tabmaxw)
+			continue;
+		m->tab_widths[i]++;
+		total++;
+	}
+}
 
-	for (i = 0, x = 0, c = m->clients; c; c = c->next) {
+int
+drawtabs(Monitor *m, int x, int w)
+{
+	Client *c;
+	int i, tx = x, tw;
+
+	calctabs(m, w);
+	for (i = 0, c = m->clients; c; c = c->next) {
 		if (!ISVISIBLE(c))
 			continue;
 		if (i >= m->ntabs)
 			break;
-		if (m->tab_widths[i] > maxsize)
-			m->tab_widths[i] = maxsize;
-		w = m->tab_widths[i];
+		tw = m->tab_widths[i];
 		drw_setscheme(drw, scheme[c == m->sel ? SchemeSel : SchemeNorm]);
-		drw_text(drw, x, 0, w, th, lrpad / 2, c->name, 0);
-		x += w;
+		drw_text(drw, tx, 0, tw, bh, lrpad / 2, c->name, 0);
+		tx += tw;
+		w -= tw;
 		i++;
 	}
 
-	drw_setscheme(drw, scheme[SchemeNorm]);
-	w = MAX(0, m->ww - 2 * sp - view_info_w - x);
-	drw_text(drw, x, 0, w, th, 0, "", 0);
-	x += w;
-	drw_text(drw, x, 0, view_info_w, th, lrpad / 2, view_info, 0);
-
-	drw_map(drw, m->tabwin, 0, 0, m->ww - 2 * sp, th);
+	return tx - x;
 }
 
-void
-drawtabs(void)
+int
+tabshown(Monitor *m)
 {
-	Monitor *m;
+	Client *c;
+	int nvis = 0;
 
-	for (m = mons; m; m = m->next)
-		drawtab(m);
+	for (c = m->clients; c; c = c->next)
+		if (ISVISIBLE(c))
+			nvis++;
+	return m->showtab == showtab_always
+		|| (m->showtab == showtab_auto && nvis > 1 && m->lt[m->sellt]->arrange == monocle);
 }
 
 void
@@ -1169,7 +1129,6 @@ expose(XEvent *e)
 
 	if (ev->count == 0 && (m = wintomon(ev->window))) {
 		drawbar(m);
-		drawtab(m);
 		if (m == selmon)
 			updatesystray();
 	}
@@ -1198,7 +1157,6 @@ focus(Client *c)
 	}
 	selmon->sel = c;
 	drawbars();
-	drawtabs();
 }
 
 /* there are some broken focus acquiring clients needing extra handling */
@@ -1684,14 +1642,12 @@ propertynotify(XEvent *e)
 		case XA_WM_HINTS:
 			updatewmhints(c);
 			drawbars();
-			drawtabs();
 			break;
 		}
 		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
 			updatetitle(c);
 			if (c == c->mon->sel)
 				drawbar(c->mon);
-			drawtab(c->mon);
 		}
 		if (ev->atom == netatom[NetWMWindowType])
 			updatewindowtype(c);
@@ -1840,7 +1796,6 @@ restack(Monitor *m)
 	XWindowChanges wc;
 
 	drawbar(m);
-	drawtab(m);
 	if (!m->sel)
 		return;
 	if (m->sel->isfloating || !m->lt[m->sellt]->arrange)
@@ -2142,7 +2097,6 @@ setup(void)
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;
 	bh = drw->fonts->h + 2;
-	th = bh;
 	updategeom();
 	sp = sidepad;
 	vp = (topbar == 1) ? vertpad : - vertpad;
@@ -2433,26 +2387,17 @@ updatebars(void)
 		m->barwin = XCreateWindow(dpy, root, m->wx + sp, m->by + vp, w, bh, 0, depth,
 				InputOutput, visual,
 				CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWColormap|CWEventMask, &wa);
-		m->tabwin = XCreateWindow(dpy, root, m->wx + sp, m->ty, m->ww - 2 * sp, th, 0, depth,
-				InputOutput, visual,
-				CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWColormap|CWEventMask, &wa);
 		XDefineCursor(dpy, m->barwin, cursor[CurNormal]->cursor);
-		XDefineCursor(dpy, m->tabwin, cursor[CurNormal]->cursor);
 		if (showsystray && m == systraytomon(m))
 			XMapRaised(dpy, systray->win);
 		XMapRaised(dpy, m->barwin);
-		XMapRaised(dpy, m->tabwin);
 		XSetClassHint(dpy, m->barwin, &ch);
-		XSetClassHint(dpy, m->tabwin, &ch);
 	}
 }
 
 void
 updatebarpos(Monitor *m)
 {
-	Client *c;
-	int nvis = 0;
-
 	m->wy = m->my;
 	m->wh = m->mh;
 	if (m->showbar) {
@@ -2461,20 +2406,6 @@ updatebarpos(Monitor *m)
 		m->wy = m->topbar ? m->wy + bh + vp : m->wy;
 	} else {
 		m->by = -bh - vp;
-	}
-
-	for (c = m->clients; c; c = c->next)
-		if (ISVISIBLE(c))
-			nvis++;
-
-	if (m->showtab == showtab_always
-	|| (m->showtab == showtab_auto && nvis > 1 && m->lt[m->sellt]->arrange == monocle)) {
-		m->wh -= th;
-		m->ty = m->toptab ? m->wy : m->wy + m->wh;
-		if (m->toptab)
-			m->wy += th;
-	} else {
-		m->ty = -th;
 	}
 }
 
@@ -2636,7 +2567,6 @@ updatestatus(void)
 	if (!gettextprop(root, XA_WM_NAME, stext, sizeof(stext)))
 		strcpy(stext, "dwm-"VERSION);
 	drawbar(selmon);
-	drawtab(selmon);
 	updatesystray();
 }
 
@@ -2852,7 +2782,7 @@ wintomon(Window w)
 	if (w == root && getrootptr(&x, &y))
 		return recttomon(x, y, 1, 1);
 	for (m = mons; m; m = m->next)
-		if (w == m->barwin || w == m->tabwin)
+		if (w == m->barwin)
 			return m;
 	if ((c = wintoclient(w)))
 		return c->mon;

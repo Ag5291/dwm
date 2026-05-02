@@ -18,7 +18,8 @@ static const int topbar             = 1;        /* 0 means bottom bar */
 /* Display modes of the tab bar: never, auto in monocle with multiple windows, always. */
 enum showtab_modes { showtab_never, showtab_auto, showtab_nmodes, showtab_always };
 static const int showtab            = showtab_auto; /* default tab bar show mode */
-static const int toptab             = 1;        /* 1 means top tab bar */
+static const unsigned int tabminw   = 80;       /* minimum tab width */
+static const unsigned int tabmaxw   = 220;      /* maximum tab width */
 static const int vertpad            = 8;       /* vertical padding of bar */
 static const int sidepad            = 8;       /* horizontal padding of bar */
 static const char *fonts[]          = { "JetBrainsMono Nerd Font Mono:size=14" };
