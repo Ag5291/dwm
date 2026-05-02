@@ -844,7 +844,7 @@ status2dtextwidth(char *stext)
 
 int
 drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
-	int i, w, x, len;
+	int i, w, x, len, sw;
 	short isCode = 0;
 	char *text;
 	char *p;
@@ -856,13 +856,18 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 	p = text;
 	memcpy(text, stext, len);
 
-	w = status2dtextwidth(stext);
-	x = mw - w;
+	sw = status2dtextwidth(stext);
+	x = mw - sw;
 
 	drw_setscheme(drw, scheme[LENGTH(colors)]);
 	drw->scheme[ColFg] = scheme[SchemeNorm][ColFg];
 	drw->scheme[ColBg] = scheme[SchemeNorm][ColBg];
-	drw_rect(drw, x - 2 * sp, 0, w, bh, 1, 1);
+	{
+		static int prev_mw = 0, max_sw = 0;
+		if (mw != prev_mw) { prev_mw = mw; max_sw = 0; }
+		if (sw > max_sw) max_sw = sw;
+		drw_rect(drw, mw - max_sw - 2 * sp, 0, max_sw + 2 * sp, bh, 1, 1);
+	}
 	x++;
 
 	/* process status text */
@@ -923,7 +928,7 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	free(p);
 
-	return w;
+	return sw;
 }
 
 void
