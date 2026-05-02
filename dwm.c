@@ -188,7 +188,8 @@ static void detachstack(Client *c);
 static Monitor *dirtomon(int dir);
 static void drawbar(Monitor *m);
 static void drawbars(void);
-static int drawstatusbar(Monitor *m, int bh, char* text);
+static int drawstatusbar(Monitor *m, int bh, int stw, char* text);
+static int status2dtextwidth(char *text);
 static void enternotify(XEvent *e);
 static void expose(XEvent *e);
 static void focus(Client *c);
@@ -484,7 +485,7 @@ buttonpress(XEvent *e)
 			arg.ui = 1 << i;
 		} else if (ev->x < x + TEXTW(selmon->ltsymbol))
 			click = ClkLtSymbol;
-		else if (ev->x > selmon->ww - (int)TEXTW(stext) - getsystraywidth())
+		else if (ev->x > selmon->ww - status2dtextwidth(stext) - getsystraywidth())
 			click = ClkStatusText;
 		else
 			click = ClkWinTitle;
@@ -804,8 +805,9 @@ dirtomon(int dir)
 }
 
 int
-drawstatusbar(Monitor *m, int bh, char* stext) {
-	int ret, i, w, x, len;
+status2dtextwidth(char *stext)
+{
+	int i, len, w = 0;
 	short isCode = 0;
 	char *text;
 	char *p;
@@ -816,8 +818,6 @@ drawstatusbar(Monitor *m, int bh, char* stext) {
 	p = text;
 	memcpy(text, stext, len);
 
-	/* compute width of the status text */
-	w = 0;
 	i = -1;
 	while (text[++i]) {
 		if (text[i] == '^') {
@@ -837,12 +837,27 @@ drawstatusbar(Monitor *m, int bh, char* stext) {
 	}
 	if (!isCode)
 		w += TEXTW(text) - lrpad;
-	else
-		isCode = 0;
-	text = p;
+	free(p);
 
-	w += 2; /* 1px padding on both sides */
-	ret = x = m->ww - w;
+	return w + 2; /* 1px padding on both sides */
+}
+
+int
+drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
+	int i, w, x, len;
+	short isCode = 0;
+	char *text;
+	char *p;
+	int mw = m->ww - stw;
+
+	len = strlen(stext) + 1 ;
+	if (!(text = (char*) malloc(sizeof(char)*len)))
+		die("malloc");
+	p = text;
+	memcpy(text, stext, len);
+
+	w = status2dtextwidth(stext);
+	x = mw - w;
 
 	drw_setscheme(drw, scheme[LENGTH(colors)]);
 	drw->scheme[ColFg] = scheme[SchemeNorm][ColFg];
@@ -908,7 +923,7 @@ drawstatusbar(Monitor *m, int bh, char* stext) {
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	free(p);
 
-	return ret;
+	return w;
 }
 
 void
@@ -928,7 +943,7 @@ drawbar(Monitor *m)
 
 	/* draw status first so it can be overdrawn by tags later */
 	if (m == selmon) { /* status is only drawn on selected monitor */
-		tw = m->ww - drawstatusbar(m, bh, stext);
+		tw = drawstatusbar(m, bh, stw, stext);
 	}
 
 	resizebarwin(m);
@@ -2470,7 +2485,7 @@ updatesystray(void)
 	Client *i;
 	Monitor *m = systraytomon(NULL);
 	unsigned int x = m->mx + m->mw - (systrayonleft ? 0 : sp);
-	unsigned int sw = TEXTW(stext) - lrpad + systrayspacing;
+	unsigned int sw = status2dtextwidth(stext) - 2 + systrayspacing;
 	unsigned int w = 1;
 
 	if (!showsystray)
