@@ -2,17 +2,18 @@
 
 interval=1
 
-fg_ink="#1e1e2e"
-fg_silk="#cdd6f4"
-fg_mist="#a6adc8"
-red_cinnabar="#f38ba8"
-blue_dai="#89b4fa"
-green_bamboo="#a6e3a1"
-green_jade="#94e2d5"
-gold_liujin="#f9e2af"
-purple_jiang="#cba6f7"
-bg_ink="#11111b"
-bg_panel="#181825"
+fg_ink="#171412"
+fg_silk="#e8dcc8"
+fg_mist="#b9aa95"
+red_cinnabar="#c65f3d"
+blue_dai="#5f7f8f"
+green_bamboo="#6b8a5a"
+green_jade="#4f7a72"
+gold_liujin="#caa36a"
+purple_jiang="#7f6a8a"
+bg_ink="#120f0d"
+bg_panel="#2b2420"
+bg_soft="#3a312b"
 
 block() {
 	local fg="$1"
@@ -139,11 +140,11 @@ battery_widget() {
 		(( capacity < 25 )) && color=$red_cinnabar
 		[[ $status == "Charging" ]] && color=$gold_liujin
 
-		printf '^c%s^^r0,9,2,4^^r2,6,24,10^^c%s^^r4,8,%d,6^^f31^^c%s^^b%s^ BAT %02d%% ^d^' "$fg_mist" "$color" "$fill" "$fg_mist" "$bg_panel" "$capacity"
+		printf '^c%s^^r0,9,2,4^^r2,6,24,10^^c%s^^r4,8,%d,6^^f31^^c%s^^b%s^ BAT %02d%% ^d^' "$fg_mist" "$color" "$fill" "$fg_silk" "$bg_soft" "$capacity"
 		return
 	done
 
-	printf '%s' "$(block "$fg_mist" "$bg_panel" "BAT AC")"
+	printf '%s' "$(block "$fg_silk" "$bg_soft" "BAT AC")"
 }
 
 clock_text() {
@@ -154,13 +155,13 @@ while true; do
 	status=""
 	status+=$(sep "$red_cinnabar")
 	status+=$(block "$fg_silk" "$red_cinnabar" "ZHU")
-	status+=$(block "$fg_mist" "$bg_panel" "$(cpu_text)")
+	status+=$(block "$fg_silk" "$bg_panel" "$(cpu_text)")
 	status+=$(sep "$green_bamboo")
-	status+=$(block "$bg_ink" "$green_bamboo" "$(mem_text)")
-	status+=$(block "$fg_mist" "$bg_panel" "$(temp_text)")
+	status+=$(block "$fg_ink" "$green_bamboo" "$(mem_text)")
+	status+=$(block "$fg_silk" "$bg_panel" "$(temp_text)")
 	status+=$(sep "$blue_dai")
 	status+=$(block "$fg_silk" "$blue_dai" "$(net_text)")
-	status+=$(block "$fg_mist" "$bg_panel" "$(disk_text)")
+	status+=$(block "$fg_silk" "$bg_panel" "$(disk_text)")
 	status+=$(sep "$purple_jiang")
 	status+=$(block "$fg_silk" "$purple_jiang" "$(uptime_text)")
 	status+=$(battery_widget)

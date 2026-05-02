@@ -40,6 +40,7 @@
 #ifdef XINERAMA
 #include <X11/extensions/Xinerama.h>
 #endif /* XINERAMA */
+#include <X11/extensions/Xrender.h>
 #include <X11/Xft/Xft.h>
 
 #include "drw.h"
@@ -56,6 +57,8 @@
 #define HEIGHT(X)               ((X)->h + 2 * (X)->bw)
 #define TAGMASK                 ((1 << LENGTH(tags)) - 1)
 #define TEXTW(X)                (drw_fontset_getwidth(drw, (X)) + lrpad)
+#define OPAQUE                  0xffU
+#define MAXTABS                 50
 
 #define SYSTEM_TRAY_REQUEST_DOCK    0
 /* XEMBED messages */
@@ -72,14 +75,14 @@
 
 /* enums */
 enum { CurNormal, CurResize, CurMove, CurLast }; /* cursor */
-enum { SchemeNorm, SchemeSel }; /* color schemes */
+enum { SchemeNorm, SchemeSel, SchemeStatus }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetSystemTray, NetSystemTrayOP, NetSystemTrayOrientation, NetSystemTrayOrientationHorz,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
        NetWMWindowTypeDialog, NetClientList, NetLast }; /* EWMH atoms */
 enum { Manager, Xembed, XembedInfo, XLast }; /* Xembed atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
-enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
+enum { ClkTagBar, ClkTabBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
        ClkClientWin, ClkRootWin, ClkLast }; /* clicks */
 
 typedef union {
@@ -142,12 +145,15 @@ struct Monitor {
 	unsigned int sellt;
 	unsigned int tagset[2];
 	int showbar;
+	int showtab;
 	int topbar;
 	Client *clients;
 	Client *sel;
 	Client *stack;
 	Monitor *next;
 	Window barwin;
+	int ntabs;
+	int tab_widths[MAXTABS];
 	const Layout *lt[2];
 };
 
@@ -163,6 +169,8 @@ typedef struct {
 typedef struct Systray   Systray;
 struct Systray {
 	Window win;
+	GC gc;
+	unsigned long bgpixel;
 	Client *icons;
 };
 
@@ -189,13 +197,17 @@ static Monitor *dirtomon(int dir);
 static void drawbar(Monitor *m);
 static void drawbars(void);
 static int drawstatusbar(Monitor *m, int bh, int stw, char* text);
+static int drawtabs(Monitor *m, int x, int w);
 static int status2dtextwidth(char *text);
+static int tabshown(Monitor *m);
+static void calctabs(Monitor *m, int w);
 static void enternotify(XEvent *e);
 static void expose(XEvent *e);
 static void focus(Client *c);
 static void focusin(XEvent *e);
 static void focusmon(const Arg *arg);
 static void focusstack(const Arg *arg);
+static void focuswin(const Arg *arg);
 static Atom getatomprop(Client *c, Atom prop);
 static int getrootptr(int *x, int *y);
 static long getstate(Window w);
@@ -239,6 +251,7 @@ static void seturgent(Client *c, int urg);
 static void showhide(Client *c);
 static void spawn(const Arg *arg);
 static Monitor *systraytomon(Monitor *m);
+static void tabmode(const Arg *arg);
 static void tag(const Arg *arg);
 static void tagmon(const Arg *arg);
 static void togglebar(const Arg *arg);
@@ -268,6 +281,7 @@ static Client *wintosystrayicon(Window w);
 static int xerror(Display *dpy, XErrorEvent *ee);
 static int xerrordummy(Display *dpy, XErrorEvent *ee);
 static int xerrorstart(Display *dpy, XErrorEvent *ee);
+static void xinitvisual(void);
 static void zoom(const Arg *arg);
 
 /* variables */
@@ -311,6 +325,9 @@ static Display *dpy;
 static Drw *drw;
 static Monitor *mons, *selmon;
 static Window root, wmcheckwin;
+static Visual *visual;
+static int depth;
+static Colormap cmap;
 
 /* configuration, allows nested code to access above variables */
 #include "config.h"
@@ -440,6 +457,7 @@ arrange(Monitor *m)
 void
 arrangemon(Monitor *m)
 {
+	updatebarpos(m);
 	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, sizeof m->ltsymbol);
 	if (m->lt[m->sellt]->arrange)
 		m->lt[m->sellt]->arrange(m);
@@ -462,7 +480,7 @@ attachstack(Client *c)
 void
 buttonpress(XEvent *e)
 {
-	unsigned int i, x, click, occ = 0;
+	unsigned int i, x, click, occ = 0, stw = 0, tw = 0;
 	Arg arg = {0};
 	Client *c;
 	Monitor *m;
@@ -477,6 +495,9 @@ buttonpress(XEvent *e)
 	}
 	if (ev->window == selmon->barwin) {
 		i = x = 0;
+		if (showsystray && selmon == systraytomon(selmon) && !systrayonleft)
+			stw = getsystraywidth();
+		tw = status2dtextwidth(stext);
 		for (c = selmon->clients; c; c = c->next)
 			occ |= c->tags;
 		do {
@@ -490,10 +511,25 @@ buttonpress(XEvent *e)
 			arg.ui = 1 << i;
 		} else if (ev->x < x + TEXTW(selmon->ltsymbol))
 			click = ClkLtSymbol;
-		else if (ev->x > selmon->ww - status2dtextwidth(stext) - getsystraywidth())
-			click = ClkStatusText;
-		else
-			click = ClkWinTitle;
+		else {
+			x += TEXTW(selmon->ltsymbol);
+			calctabs(selmon, selmon->ww - tw - stw - x - 2 * sp);
+			for (i = 0, c = selmon->clients; c && i < selmon->ntabs; c = c->next) {
+				if (!ISVISIBLE(c))
+					continue;
+				x += selmon->tab_widths[i];
+				if (ev->x < x)
+					break;
+				i++;
+			}
+			if (c && i < selmon->ntabs) {
+				click = ClkTabBar;
+				arg.ui = i;
+			} else if (ev->x > selmon->ww - tw - stw - 2 * sp)
+				click = ClkStatusText;
+			else
+				click = ClkWinTitle;
+		}
 	} else if ((c = wintoclient(ev->window))) {
 		focus(c);
 		restack(selmon);
@@ -503,8 +539,9 @@ buttonpress(XEvent *e)
 	for (i = 0; i < LENGTH(buttons); i++)
 		if (click == buttons[i].click && buttons[i].func && buttons[i].button == ev->button
 		&& CLEANMASK(buttons[i].mask) == CLEANMASK(ev->state))
-			buttons[i].func(click == ClkTagBar && buttons[i].arg.i == 0 ? &arg : &buttons[i].arg);
-}
+			buttons[i].func(((click == ClkTagBar || click == ClkTabBar) && buttons[i].arg.i == 0)
+				? &arg : &buttons[i].arg);
+	}
 
 void
 checkotherwm(void)
@@ -534,15 +571,16 @@ cleanup(void)
 	while (mons)
 		cleanupmon(mons);
 
-	if (showsystray) {
+	if (showsystray && systray) {
 		XUnmapWindow(dpy, systray->win);
 		XDestroyWindow(dpy, systray->win);
+		XFreeGC(dpy, systray->gc);
 		free(systray);
 	}
 
 	for (i = 0; i < CurLast; i++)
 		drw_cur_free(drw, cursor[i]);
-	for (i = 0; i < LENGTH(colors) + 1; i++)
+	for (i = 0; i < LENGTH(colors); i++)
 		drw_scm_free(drw, scheme[i], 3);
 	free(scheme);
 	XDestroyWindow(dpy, wmcheckwin);
@@ -608,7 +646,7 @@ clientmessage(XEvent *e)
 			XSelectInput(dpy, c->win, StructureNotifyMask | PropertyChangeMask | ResizeRedirectMask);
 			XReparentWindow(dpy, c->win, systray->win, 0, 0);
 			/* use parents background color */
-			swa.background_pixel  = scheme[SchemeNorm][ColBg].pixel;
+			swa.background_pixel  = systray->bgpixel;
 			XChangeWindowAttributes(dpy, c->win, CWBackPixel, &swa);
 			sendevent(c->win, netatom[Xembed], StructureNotifyMask, CurrentTime, XEMBED_EMBEDDED_NOTIFY, 0 , systray->win, XEMBED_EMBEDDED_VERSION);
 			/* FIXME not sure if I have to send these events, too */
@@ -745,6 +783,7 @@ createmon(void)
 	m->mfact = mfact;
 	m->nmaster = nmaster;
 	m->showbar = showbar;
+	m->showtab = showtab;
 	m->topbar = topbar;
 	m->gappih = gappih;
 	m->gappiv = gappiv;
@@ -752,6 +791,7 @@ createmon(void)
 	m->gappov = gappov;
 	m->lt[0] = &layouts[0];
 	m->lt[1] = &layouts[1 % LENGTH(layouts)];
+	m->ntabs = 0;
 	strncpy(m->ltsymbol, layouts[0].symbol, sizeof m->ltsymbol);
 	return m;
 }
@@ -864,7 +904,7 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 	sw = status2dtextwidth(stext);
 	x = mw - sw;
 
-	drw_setscheme(drw, scheme[LENGTH(colors)]);
+	drw_setscheme(drw, scheme[SchemeStatus]);
 	drw->scheme[ColFg] = scheme[SchemeNorm][ColFg];
 	drw->scheme[ColBg] = scheme[SchemeNorm][ColBg];
 	{
@@ -893,13 +933,13 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 					char buf[8];
 					memcpy(buf, (char*)text+i+1, 7);
 					buf[7] = '\0';
-					drw_clr_create(drw, &drw->scheme[ColFg], buf);
+					drw_clr_create(drw, &drw->scheme[ColFg], buf, OPAQUE);
 					i += 7;
 				} else if (text[i] == 'b') {
 					char buf[8];
 					memcpy(buf, (char*)text+i+1, 7);
 					buf[7] = '\0';
-					drw_clr_create(drw, &drw->scheme[ColBg], buf);
+					drw_clr_create(drw, &drw->scheme[ColBg], buf, baralpha);
 					i += 7;
 				} else if (text[i] == 'd') {
 					drw->scheme[ColFg] = scheme[SchemeNorm][ColFg];
@@ -940,8 +980,6 @@ void
 drawbar(Monitor *m)
 {
 	int x, w, tw = 0, stw = 0;
-	int boxs = drw->fonts->h / 9;
-	int boxw = drw->fonts->h / 6 + 2;
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
 
@@ -977,15 +1015,10 @@ drawbar(Monitor *m)
 	x = drw_text(drw, x, 0, w, bh, lrpad / 2, m->ltsymbol, 0);
 
 	if ((w = m->ww - tw - stw - x - 2 * sp) > bh) {
-		if (m->sel) {
-			drw_setscheme(drw, scheme[m == selmon ? SchemeSel : SchemeNorm]);
-			drw_text(drw, x, 0, w - 2 * sp, bh, lrpad / 2, m->sel->name, 0);
-			if (m->sel->isfloating)
-				drw_rect(drw, x + boxs, boxs, boxw, boxw, m->sel->isfixed, 0);
-		} else {
-			drw_setscheme(drw, scheme[SchemeNorm]);
-			drw_rect(drw, x, 0, w - 2 * sp, bh, 1, 1);
-		}
+		x += drawtabs(m, x, w);
+		drw_setscheme(drw, scheme[SchemeNorm]);
+		if ((w = m->ww - tw - stw - x - 2 * sp) > 0)
+			drw_rect(drw, x, 0, w, bh, 1, 1);
 	}
 	drw_map(drw, m->barwin, 0, 0, m->ww - stw, bh);
 }
@@ -997,6 +1030,78 @@ drawbars(void)
 
 	for (m = mons; m; m = m->next)
 		drawbar(m);
+}
+
+void
+calctabs(Monitor *m, int w)
+{
+	Client *c;
+	int i, maxw, total = 0;
+
+	m->ntabs = 0;
+	if (!tabshown(m) || w <= 0)
+		return;
+
+	for (c = m->clients; c && m->ntabs < MAXTABS; c = c->next) {
+		if (!ISVISIBLE(c))
+			continue;
+		m->tab_widths[m->ntabs] = MIN(tabmaxw, MAX(tabminw, TEXTW(c->name)));
+		total += m->tab_widths[m->ntabs];
+		m->ntabs++;
+	}
+	if (!m->ntabs || total <= w)
+		return;
+
+	maxw = w / m->ntabs;
+	total = 0;
+	for (i = 0; i < m->ntabs; i++) {
+		m->tab_widths[i] = MIN(m->tab_widths[i], maxw);
+		total += m->tab_widths[i];
+	}
+	for (i = 0; total < w && i < m->ntabs; i++) {
+		if (m->tab_widths[i] >= tabmaxw)
+			continue;
+		m->tab_widths[i]++;
+		total++;
+	}
+}
+
+int
+drawtabs(Monitor *m, int x, int w)
+{
+	Client *c;
+	int i, lpad, tx = x, textw, tw;
+
+	calctabs(m, w);
+	for (i = 0, c = m->clients; c; c = c->next) {
+		if (!ISVISIBLE(c))
+			continue;
+		if (i >= m->ntabs)
+			break;
+		tw = m->tab_widths[i];
+		drw_setscheme(drw, scheme[c == m->sel ? SchemeSel : SchemeNorm]);
+		textw = drw_fontset_getwidth(drw, c->name);
+		lpad = textw < tw ? (tw - textw) / 2 : 0;
+		drw_text(drw, tx, 0, tw, bh, lpad, c->name, 0);
+		tx += tw;
+		w -= tw;
+		i++;
+	}
+
+	return tx - x;
+}
+
+int
+tabshown(Monitor *m)
+{
+	Client *c;
+	int nvis = 0;
+
+	for (c = m->clients; c; c = c->next)
+		if (ISVISIBLE(c))
+			nvis++;
+	return m->showtab == showtab_always
+		|| (m->showtab == showtab_auto && nvis > 1 && m->lt[m->sellt]->arrange == monocle);
 }
 
 void
@@ -1100,6 +1205,21 @@ focusstack(const Arg *arg)
 				if (ISVISIBLE(i))
 					c = i;
 	}
+	if (c) {
+		focus(c);
+		restack(selmon);
+	}
+}
+
+void
+focuswin(const Arg *arg)
+{
+	Client *c;
+	int i = arg->i;
+
+	for (c = selmon->clients; c && (i || !ISVISIBLE(c)); c = c->next)
+		if (ISVISIBLE(c))
+			i--;
 	if (c) {
 		focus(c);
 		restack(selmon);
@@ -1973,7 +2093,8 @@ setup(void)
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
 	root = RootWindow(dpy, screen);
-	drw = drw_create(dpy, screen, root, sw, sh);
+	xinitvisual();
+	drw = drw_create(dpy, screen, root, sw, sh, visual, depth, cmap);
 	if (!drw_fontset_create(drw, fonts, LENGTH(fonts)))
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;
@@ -2008,10 +2129,16 @@ setup(void)
 	cursor[CurResize] = drw_cur_create(drw, XC_sizing);
 	cursor[CurMove] = drw_cur_create(drw, XC_fleur);
 	/* init appearance */
-	scheme = ecalloc(LENGTH(colors) + 1, sizeof(Clr *));
-	scheme[LENGTH(colors)] = drw_scm_create(drw, colors[0], 3);
-	for (i = 0; i < LENGTH(colors); i++)
-		scheme[i] = drw_scm_create(drw, colors[i], 3);
+	scheme = ecalloc(LENGTH(colors), sizeof(Clr *));
+	{
+		unsigned int alphas[][3] = {
+			[SchemeNorm] = { OPAQUE, baralpha, borderalpha },
+			[SchemeSel] = { OPAQUE, baralpha, borderalpha },
+			[SchemeStatus] = { OPAQUE, baralpha, OPAQUE },
+		};
+		for (i = 0; i < LENGTH(colors); i++)
+			scheme[i] = drw_scm_create(drw, colors[i], alphas[i], 3);
+	}
 	/* init system tray */
 	updatesystray();
 	/* init bars */
@@ -2123,12 +2250,20 @@ togglebar(const Arg *arg)
 		if (!selmon->showbar)
 			wc.y = -bh;
 		else if (selmon->showbar) {
-			wc.y = vp;
-			if (!selmon->topbar)
-				wc.y = selmon->mh - bh + vp;
+			wc.y = selmon->by + vp;
 		}
 		XConfigureWindow(dpy, systray->win, CWY, &wc);
 	}
+	arrange(selmon);
+}
+
+void
+tabmode(const Arg *arg)
+{
+	if (arg && arg->i >= 0)
+		selmon->showtab = arg->ui % showtab_nmodes;
+	else
+		selmon->showtab = (selmon->showtab + 1) % showtab_nmodes;
 	arrange(selmon);
 }
 
@@ -2239,7 +2374,9 @@ updatebars(void)
 	Monitor *m;
 	XSetWindowAttributes wa = {
 		.override_redirect = True,
-		.background_pixmap = ParentRelative,
+		.background_pixel = 0,
+		.border_pixel = 0,
+		.colormap = cmap,
 		.event_mask = ButtonPressMask|ExposureMask
 	};
 	XClassHint ch = {"dwm", "dwm"};
@@ -2249,9 +2386,9 @@ updatebars(void)
 		w = m->ww - 2 * sp;
 		if (showsystray && m == systraytomon(m))
 			w -= getsystraywidth();
-		m->barwin = XCreateWindow(dpy, root, m->wx + sp, m->by + vp, w, bh, 0, DefaultDepth(dpy, screen),
-				CopyFromParent, DefaultVisual(dpy, screen),
-				CWOverrideRedirect|CWBackPixmap|CWEventMask, &wa);
+		m->barwin = XCreateWindow(dpy, root, m->wx + sp, m->by + vp, w, bh, 0, depth,
+				InputOutput, visual,
+				CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWColormap|CWEventMask, &wa);
 		XDefineCursor(dpy, m->barwin, cursor[CurNormal]->cursor);
 		if (showsystray && m == systraytomon(m))
 			XMapRaised(dpy, systray->win);
@@ -2269,8 +2406,9 @@ updatebarpos(Monitor *m)
 		m->wh -= vertpad + bh;
 		m->by = m->topbar ? m->wy : m->wy + m->wh + vertpad;
 		m->wy = m->topbar ? m->wy + bh + vp : m->wy;
-	} else
+	} else {
 		m->by = -bh - vp;
+	}
 }
 
 void
@@ -2492,6 +2630,7 @@ updatesystray(void)
 	XSetWindowAttributes wa;
 	XWindowChanges wc;
 	Client *i;
+	XColor bg;
 	Monitor *m = systraytomon(NULL);
 	unsigned int x = m->mx + m->mw - (systrayonleft ? 0 : sp);
 	unsigned int sw = status2dtextwidth(stext) - 2 + systrayspacing;
@@ -2505,14 +2644,22 @@ updatesystray(void)
 		/* init systray */
 		if (!(systray = (Systray *)calloc(1, sizeof(Systray))))
 			die("fatal: could not malloc() %u bytes\n", sizeof(Systray));
-		systray->win = XCreateSimpleWindow(dpy, root, x, m->by + vp, w, bh, 0, 0, scheme[SchemeSel][ColBg].pixel);
 		wa.event_mask        = ButtonPressMask | ExposureMask;
 		wa.override_redirect = True;
-		wa.background_pixel  = scheme[SchemeNorm][ColBg].pixel;
+		if (!XParseColor(dpy, DefaultColormap(dpy, screen), colors[SchemeNorm][ColBg], &bg)
+		|| !XAllocColor(dpy, DefaultColormap(dpy, screen), &bg))
+			die("error, cannot allocate systray background '%s'", colors[SchemeNorm][ColBg]);
+		systray->bgpixel     = bg.pixel;
+		wa.background_pixel  = systray->bgpixel;
+		wa.border_pixel      = 0;
+		wa.colormap          = DefaultColormap(dpy, screen);
+		systray->win = XCreateWindow(dpy, root, x, m->by + vp, w, bh, 0,
+				DefaultDepth(dpy, screen), InputOutput, DefaultVisual(dpy, screen),
+				CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWColormap|CWEventMask, &wa);
+		systray->gc = XCreateGC(dpy, systray->win, 0, NULL);
 		XSelectInput(dpy, systray->win, SubstructureNotifyMask);
 		XChangeProperty(dpy, systray->win, netatom[NetSystemTrayOrientation], XA_CARDINAL, 32,
 				PropModeReplace, (unsigned char *)&netatom[NetSystemTrayOrientationHorz], 1);
-		XChangeWindowAttributes(dpy, systray->win, CWEventMask|CWOverrideRedirect|CWBackPixel, &wa);
 		XMapRaised(dpy, systray->win);
 		XSetSelectionOwner(dpy, netatom[NetSystemTray], systray->win, CurrentTime);
 		if (XGetSelectionOwner(dpy, netatom[NetSystemTray]) == systray->win) {
@@ -2528,7 +2675,7 @@ updatesystray(void)
 	}
 	for (w = 0, i = systray->icons; i; i = i->next) {
 		/* make sure the background color stays the same */
-		wa.background_pixel  = scheme[SchemeNorm][ColBg].pixel;
+		wa.background_pixel  = systray->bgpixel;
 		XChangeWindowAttributes(dpy, i->win, CWBackPixel, &wa);
 		XMapRaised(dpy, i->win);
 		w += systrayspacing;
@@ -2547,8 +2694,8 @@ updatesystray(void)
 	XMapWindow(dpy, systray->win);
 	XMapSubwindows(dpy, systray->win);
 	/* redraw background */
-	XSetForeground(dpy, drw->gc, scheme[SchemeNorm][ColBg].pixel);
-	XFillRectangle(dpy, systray->win, drw->gc, 0, 0, w, bh);
+	XSetForeground(dpy, systray->gc, systray->bgpixel);
+	XFillRectangle(dpy, systray->win, systray->gc, 0, 0, w, bh);
 	XSync(dpy, False);
 }
 
@@ -2678,6 +2825,41 @@ xerrorstart(Display *dpy, XErrorEvent *ee)
 {
 	die("dwm: another window manager is already running");
 	return -1;
+}
+
+void
+xinitvisual(void)
+{
+	XVisualInfo *infos;
+	XVisualInfo tpl = {
+		.screen = screen,
+		.depth = 32,
+		.class = TrueColor
+	};
+	XRenderPictFormat *fmt;
+	long masks = VisualScreenMask | VisualDepthMask | VisualClassMask;
+	int nitems, i;
+
+	infos = XGetVisualInfo(dpy, masks, &tpl, &nitems);
+	visual = NULL;
+	for (i = 0; infos && i < nitems; i++) {
+		fmt = XRenderFindVisualFormat(dpy, infos[i].visual);
+		if (fmt && fmt->type == PictTypeDirect && fmt->direct.alphaMask) {
+			visual = infos[i].visual;
+			depth = infos[i].depth;
+			cmap = XCreateColormap(dpy, root, visual, AllocNone);
+			break;
+		}
+	}
+
+	if (infos)
+		XFree(infos);
+
+	if (!visual) {
+		visual = DefaultVisual(dpy, screen);
+		depth = DefaultDepth(dpy, screen);
+		cmap = DefaultColormap(dpy, screen);
+	}
 }
 
 Monitor *
