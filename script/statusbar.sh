@@ -2,17 +2,17 @@
 
 interval=1
 
-fg_ink="#1C1C1C"
-fg_silk="#F8F4E6"
-fg_mist="#D4C7A1"
-red_cinnabar="#C3272B"
-blue_dai="#003371"
-green_bamboo="#789262"
-green_jade="#1B813E"
-gold_liujin="#D9A441"
-purple_jiang="#815476"
-bg_ink="#141414"
-bg_panel="#202020"
+fg_ink="#1e1e2e"
+fg_silk="#cdd6f4"
+fg_mist="#a6adc8"
+red_cinnabar="#f38ba8"
+blue_dai="#89b4fa"
+green_bamboo="#a6e3a1"
+green_jade="#94e2d5"
+gold_liujin="#f9e2af"
+purple_jiang="#cba6f7"
+bg_ink="#11111b"
+bg_panel="#181825"
 
 block() {
 	local fg="$1"
