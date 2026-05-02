@@ -29,6 +29,12 @@ color. The tags of the focused window are indicated with a filled square in the
 top left corner.  The tags which are applied to one or more windows are
 indicated with an empty square in the top left corner.
 .P
+Another bar contains a tab for each window of the current view and allows
+navigation between windows, especially in the monocle mode. The different
+display modes of this bar are described under the Mod1\-w keyboard command.
+When a single tag is selected, this tag is indicated in the corner of the tab
+bar.
+.P
 dwm draws a small border around windows to indicate the focus state.
 .P
 On start, dwm can start additional programs that may be specified in two special
@@ -52,7 +58,8 @@ command.
 .TP
 .B Button1
 click on a tag label to display all windows with that tag, click on the layout
-label toggles between tiled and floating layout.
+label toggles between tiled and floating layout, click on a window name in the
+tab bar brings focus to that window.
 .TP
 .B Button3
 click on a tag label adds/removes all windows with that tag to/from the view.
@@ -87,6 +94,10 @@ Send focused window to next screen, if any.
 .TP
 .B Mod1\-b
 Toggles bar on and off.
+.TP
+.B Mod1\-w
+Cycles over the tab bar display modes: never displayed, displayed only in
+monocle mode when the view contains more than one window, and always displayed.
 .TP
 .B Mod1\-t
 Sets tiled layout.

@@ -16,7 +16,7 @@ static const int showsystray        = 1;        /* 0 means no systray */
 static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
 enum showtab_modes { showtab_never, showtab_auto, showtab_nmodes, showtab_always };
-static const int showtab            = showtab_auto; /* 默认仅在 monocle 多窗口时显示 tab */
+static const int showtab            = showtab_always; /* 默认开启 tab */
 static const int toptab             = 1;        /* 1 means top tab bar */
 static const int vertpad            = 8;       /* 状态栏垂直内边距 */
 static const int sidepad            = 8;       /* 状态栏水平内边距 */
