@@ -209,8 +209,8 @@ bstack(Monitor *m)
 	if (n == 0)
 		return;
 
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	sh = mh = m->wh - 2*oh;
 	mw = m->ww - 2*ov - iv * (MIN(n, m->nmaster) - 1);
 	sw = m->ww - 2*ov - iv * (n - m->nmaster - 1);
@@ -233,6 +233,18 @@ bstack(Monitor *m)
 			sx += WIDTH(c) + iv;
 		}
 	}
+
+	/* Fix: resizehints may shrink window heights; fill remaining space */
+	if (sfacts > 0) {
+		Client *last;
+		int target_bot = m->wy + m->wh - oh;
+		for (last = nexttiled(m->clients); last && nexttiled(last->next); last = nexttiled(last->next));
+		if (last) {
+			int cur = last->y + last->h + last->bw;
+			if (cur != target_bot)
+				resizeclient(last, last->x, last->y, last->w, last->h + (target_bot - cur));
+		}
+	}
 }
 
 static void
@@ -250,8 +262,8 @@ bstackhoriz(Monitor *m)
 	if (n == 0)
 		return;
 
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	mh = m->wh - 2*oh;
 	sh = m->wh - 2*oh - ih * (n - m->nmaster - 1);
 	mw = m->ww - 2*ov - iv * (MIN(n, m->nmaster) - 1);
@@ -273,6 +285,18 @@ bstackhoriz(Monitor *m)
 		} else {
 			resize(c, sx, sy, sw - (2*c->bw), (sh / sfacts) + ((i - m->nmaster) < srest ? 1 : 0) - (2*c->bw), 0);
 			sy += HEIGHT(c) + ih;
+		}
+	}
+
+	/* Fix: fill remaining space for last stack client */
+	if (sfacts > 0) {
+		Client *last;
+		int target_bot = m->wy + m->wh - oh;
+		for (last = nexttiled(m->clients); last && nexttiled(last->next); last = nexttiled(last->next));
+		if (last) {
+			int cur = last->y + last->h + last->bw;
+			if (cur != target_bot)
+				resizeclient(last, last->x, last->y, last->w, last->h + (target_bot - cur));
 		}
 	}
 }
@@ -299,8 +323,8 @@ centeredmaster(Monitor *m)
 		return;
 
 	/* initialize areas */
-	mx = m->wx + ov;
-	my = m->wy + oh;
+	mx = m->wx + ov + borderpx;
+	my = m->wy + oh + borderpx;
 	mh = m->wh - 2*oh - ih * ((!m->nmaster ? n : MIN(n, m->nmaster)) - 1);
 	mw = m->ww - 2*ov;
 	lh = m->wh - 2*oh - ih * (((n - m->nmaster) / 2) - 1);
@@ -320,10 +344,10 @@ centeredmaster(Monitor *m)
 			lw = 0;
 			rw = m->ww - mw - iv - 2*ov;
 		}
-		lx = m->wx + ov;
-		ly = m->wy + oh;
+		lx = m->wx + ov + borderpx;
+		ly = m->wy + oh + borderpx;
 		rx = mx + mw + iv;
-		ry = m->wy + oh;
+		ry = m->wy + oh + borderpx;
 	}
 
 	/* calculate facts */
@@ -381,8 +405,8 @@ centeredfloatingmaster(Monitor *m)
 	if (n == 0)
 		return;
 
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	sh = mh = m->wh - 2*oh;
 	mw = m->ww - 2*ov - iv*(n - 1);
 	sw = m->ww - 2*ov - iv*(n - m->nmaster - 1);
@@ -438,8 +462,8 @@ deck(Monitor *m)
 	if (n == 0)
 		return;
 
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	sh = mh = m->wh - 2*oh - ih * (MIN(n, m->nmaster) - 1);
 	sw = mw = m->ww - 2*ov;
 
@@ -462,6 +486,18 @@ deck(Monitor *m)
 		} else {
 			resize(c, sx, sy, sw - (2*c->bw), sh - (2*c->bw), 0);
 		}
+
+	/* Fix: fill remaining space for last master client */
+	if (m->nmaster > 0) {
+		Client *last;
+		int target_bot = m->wy + m->wh - oh;
+		for (last = nexttiled(m->clients); last && nexttiled(last->next); last = nexttiled(last->next));
+		if (last) {
+			int cur = last->y + last->h + last->bw;
+			if (cur != target_bot)
+				resizeclient(last, last->x, last->y, last->w, last->h + (target_bot - cur));
+		}
+	}
 }
 
 /*
@@ -481,8 +517,8 @@ fibonacci(Monitor *m, int s)
 	if (n == 0)
 		return;
 
-	nx = m->wx + ov;
-	ny = m->wy + oh;
+	nx = m->wx + ov + borderpx;
+	ny = m->wy + oh + borderpx;
 	nw = m->ww - 2*ov;
 	nh = m->wh - 2*oh;
 
@@ -596,8 +632,8 @@ gaplessgrid(Monitor *m)
 	cw = (m->ww - 2*ov - iv * (cols - 1)) / cols;
 	rrest = (m->wh - 2*oh - ih * (rows - 1)) - ch * rows;
 	crest = (m->ww - 2*ov - iv * (cols - 1)) - cw * cols;
-	x = m->wx + ov;
-	y = m->wy + oh;
+	x = m->wx + ov + borderpx;
+	y = m->wy + oh + borderpx;
 
 	for (i = 0, c = nexttiled(m->clients); c; i++, c = nexttiled(c->next)) {
 		if (i/rows + 1 > cols - n%cols) {
@@ -648,8 +684,8 @@ grid(Monitor *m)
 	for (i = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), i++) {
 		cc = i / rows;
 		cr = i % rows;
-		cx = m->wx + ov + cc * (cw + iv) + MIN(cc, cwrest);
-		cy = m->wy + oh + cr * (ch + ih) + MIN(cr, chrest);
+		cx = m->wx + ov + borderpx + cc * (cw + iv) + MIN(cc, cwrest);
+		cy = m->wy + oh + borderpx + cr * (ch + ih) + MIN(cr, chrest);
 		resize(c, cx, cy, cw + (cc < cwrest ? 1 : 0) - 2*c->bw, ch + (cr < chrest ? 1 : 0) - 2*c->bw, False);
 	}
 }
@@ -680,8 +716,8 @@ horizgrid(Monitor *m) {
 		ntop = n / 2;
 		nbottom = n - ntop;
 	}
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	sh = mh = m->wh - 2*oh;
 	sw = mw = m->ww - 2*ov;
 
@@ -741,7 +777,7 @@ nrowgrid(Monitor *m)
 	/* define first row */
 	cols = n / rows;
 	uc = cols;
-	cy = m->wy + oh;
+	cy = m->wy + oh + borderpx;
 	ch = (m->wh - 2*oh - ih*(rows - 1)) / rows;
 	uh = ch;
 
@@ -754,11 +790,11 @@ nrowgrid(Monitor *m)
 			/* next row */
 			cols = (n - uc) / (rows - ri);
 			uc += cols;
-			cy = m->wy + oh + uh + ih;
+			cy = m->wy + oh + borderpx + uh + ih;
 			uh += ch + ih;
 		}
 
-		cx = m->wx + ov + uw;
+		cx = m->wx + ov + borderpx + uw;
 		cw = (m->ww - 2*ov - uw) / (cols - ci);
 		uw += cw + iv;
 
@@ -784,8 +820,8 @@ tile(Monitor *m)
 	if (n == 0)
 		return;
 
-	sx = mx = m->wx + ov;
-	sy = my = m->wy + oh;
+	sx = mx = m->wx + ov + borderpx;
+	sy = my = m->wy + oh + borderpx;
 	mh = m->wh - 2*oh - ih * (MIN(n, m->nmaster) - 1);
 	sh = m->wh - 2*oh - ih * (n - m->nmaster - 1);
 	sw = mw = m->ww - 2*ov;
@@ -806,4 +842,27 @@ tile(Monitor *m)
 			resize(c, sx, sy, sw - (2*c->bw), (sh / sfacts) + ((i - m->nmaster) < srest ? 1 : 0) - (2*c->bw), 0);
 			sy += HEIGHT(c) + ih;
 		}
+
+	/* Fix: resizehints may shrink windows, leaving a gap at the bottom.
+	 * Stretch the last client in each area to fill remaining space. */
+	{
+		Client *lastm = NULL, *lasts = NULL;
+		int target_bot = m->wy + m->wh - oh;
+		for (i = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), i++) {
+			if ((int)i < m->nmaster)
+				lastm = c;
+			else
+				lasts = c;
+		}
+		if (lastm) {
+			int cur = lastm->y + lastm->h + lastm->bw;
+			if (cur != target_bot)
+				resizeclient(lastm, lastm->x, lastm->y, lastm->w, lastm->h + (target_bot - cur));
+		}
+		if (lasts) {
+			int cur = lasts->y + lasts->h + lasts->bw;
+			if (cur != target_bot)
+				resizeclient(lasts, lasts->x, lasts->y, lasts->w, lasts->h + (target_bot - cur));
+		}
+	}
 }
