@@ -462,7 +462,7 @@ attachstack(Client *c)
 void
 buttonpress(XEvent *e)
 {
-	unsigned int i, x, click;
+	unsigned int i, x, click, occ = 0;
 	Arg arg = {0};
 	Client *c;
 	Monitor *m;
@@ -477,9 +477,14 @@ buttonpress(XEvent *e)
 	}
 	if (ev->window == selmon->barwin) {
 		i = x = 0;
-		do
+		for (c = selmon->clients; c; c = c->next)
+			occ |= c->tags;
+		do {
+			/* Do not reserve space for vacant tags. */
+			if (!(occ & 1 << i || selmon->tagset[selmon->seltags] & 1 << i))
+				continue;
 			x += TEXTW(tags[i]);
-		while (ev->x >= x && ++i < LENGTH(tags));
+		} while (ev->x >= x && ++i < LENGTH(tags));
 		if (i < LENGTH(tags)) {
 			click = ClkTagBar;
 			arg.ui = 1 << i;
@@ -844,7 +849,7 @@ status2dtextwidth(char *stext)
 
 int
 drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
-	int i, w, x, len;
+	int i, w, x, len, sw;
 	short isCode = 0;
 	char *text;
 	char *p;
@@ -856,13 +861,18 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 	p = text;
 	memcpy(text, stext, len);
 
-	w = status2dtextwidth(stext);
-	x = mw - w;
+	sw = status2dtextwidth(stext);
+	x = mw - sw;
 
 	drw_setscheme(drw, scheme[LENGTH(colors)]);
 	drw->scheme[ColFg] = scheme[SchemeNorm][ColFg];
 	drw->scheme[ColBg] = scheme[SchemeNorm][ColBg];
-	drw_rect(drw, x - 2 * sp, 0, w, bh, 1, 1);
+	{
+		static int prev_mw = 0, max_sw = 0;
+		if (mw != prev_mw) { prev_mw = mw; max_sw = 0; }
+		if (sw > max_sw) max_sw = sw;
+		drw_rect(drw, mw - max_sw - 2 * sp, 0, max_sw + 2 * sp, bh, 1, 1);
+	}
 	x++;
 
 	/* process status text */
@@ -923,7 +933,7 @@ drawstatusbar(Monitor *m, int bh, int stw, char* stext) {
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	free(p);
 
-	return w;
+	return sw;
 }
 
 void
@@ -954,13 +964,12 @@ drawbar(Monitor *m)
 	}
 	x = 0;
 	for (i = 0; i < LENGTH(tags); i++) {
+		/* Do not draw vacant tags. */
+		if (!(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
+			continue;
 		w = TEXTW(tags[i]);
 		drw_setscheme(drw, scheme[m->tagset[m->seltags] & 1 << i ? SchemeSel : SchemeNorm]);
 		drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-		if (occ & 1 << i)
-			drw_rect(drw, x + boxs, boxs, boxw, boxw,
-				m == selmon && selmon->sel && selmon->sel->tags & 1 << i,
-				urg & 1 << i);
 		x += w;
 	}
 	w = TEXTW(m->ltsymbol);
