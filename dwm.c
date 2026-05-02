@@ -1070,7 +1070,7 @@ int
 drawtabs(Monitor *m, int x, int w)
 {
 	Client *c;
-	int i, tx = x, tw;
+	int i, lpad, tx = x, textw, tw;
 
 	calctabs(m, w);
 	for (i = 0, c = m->clients; c; c = c->next) {
@@ -1080,7 +1080,9 @@ drawtabs(Monitor *m, int x, int w)
 			break;
 		tw = m->tab_widths[i];
 		drw_setscheme(drw, scheme[c == m->sel ? SchemeSel : SchemeNorm]);
-		drw_text(drw, tx, 0, tw, bh, lrpad / 2, c->name, 0);
+		textw = drw_fontset_getwidth(drw, c->name);
+		lpad = textw < tw ? (tw - textw) / 2 : 0;
+		drw_text(drw, tx, 0, tw, bh, lpad, c->name, 0);
 		tx += tw;
 		w -= tw;
 		i++;

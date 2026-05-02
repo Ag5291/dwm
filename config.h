@@ -17,7 +17,7 @@ static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
 enum showtab_modes { showtab_never, showtab_auto, showtab_nmodes, showtab_always };
 static const int showtab            = showtab_always; /* 默认开启 tab */
-static const unsigned int tabminw   = 80;       /* minimum tab width */
+static const unsigned int tabminw   = 40;       /* minimum tab width */
 static const unsigned int tabmaxw   = 220;      /* maximum tab width */
 static const int vertpad            = 8;       /* 状态栏垂直内边距 */
 static const int sidepad            = 8;       /* 状态栏水平内边距 */
